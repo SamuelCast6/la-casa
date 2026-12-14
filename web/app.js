@@ -14,6 +14,18 @@ const UUID = {
 
 const LATIDO_MS = 2000;
 const ESPERA_BIENVENIDA_MS = 6000;
+const ESPERA_CONEXION_MS = 15000;
+const ESPERA_NOTIFICACIONES_MS = 3000;
+const AGOTADO = Symbol("agotado");
+
+/** Espera una promesa como mucho `ms`; si se agota, devuelve AGOTADO. */
+function conTiempo(promesa, ms) {
+  let temporizador;
+  const limite = new Promise((resolve) => {
+    temporizador = setTimeout(() => resolve(AGOTADO), ms);
+  });
+  return Promise.race([promesa, limite]).finally(() => clearTimeout(temporizador));
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -115,6 +127,7 @@ function elegirAvatar(id) {
 
 let dispositivo = null;
 let caracteristicas = {};
+let eventos = null;
 let colaGatt = Promise.resolve();
 let latido = null;
 let esperaBienvenida = null;
@@ -147,14 +160,19 @@ async function entrar() {
     dispositivo.addEventListener("gattserverdisconnected", alDesconectar);
 
     estado("Llamando a la puerta…");
-    const servidor = await dispositivo.gatt.connect();
+    const servidor = await conTiempo(dispositivo.gatt.connect(), ESPERA_CONEXION_MS);
+    if (servidor === AGOTADO) throw new Error("La casa no abre la puerta (tiempo agotado)");
     const servicio = await servidor.getPrimaryService(UUID.servicio);
     const visitante = await servicio.getCharacteristic(UUID.visitante);
-    const eventos = await servicio.getCharacteristic(UUID.eventos);
+    eventos = await servicio.getCharacteristic(UUID.eventos);
     caracteristicas.latido = await servicio.getCharacteristic(UUID.latido);
 
     eventos.addEventListener("characteristicvaluechanged", alRecibirEvento);
-    await eventos.startNotifications();
+    // En Android, Chrome a veces activa las notificaciones pero no lo confirma.
+    // La Pi ya las tiene activas, así que si tarda seguimos igualmente.
+    if ((await conTiempo(eventos.startNotifications(), ESPERA_NOTIFICACIONES_MS)) === AGOTADO) {
+      console.warn("startNotifications no confirmó; continúo");
+    }
 
     estado("Entrando…");
     await escribir(visitante, {
@@ -203,6 +221,9 @@ async function salir() {
   saliendo = true;
   $("btn-salir").disabled = true;
   await escena.salir();
+  if (eventos) {
+    await conTiempo(eventos.stopNotifications().catch(() => {}), 1500);
+  }
   dispositivo?.gatt?.disconnect();
 }
 
@@ -214,6 +235,9 @@ function alDesconectar() {
 }
 
 function limpiar() {
+  eventos?.removeEventListener("characteristicvaluechanged", alRecibirEvento);
+  eventos = null;
+  dispositivo?.removeEventListener("gattserverdisconnected", alDesconectar);
   clearInterval(latido);
   clearTimeout(esperaBienvenida);
   caracteristicas = {};
@@ -234,4 +258,6 @@ crearSelector();
 comprobarCompatibilidad();
 $("btn-entrar").addEventListener("click", entrar);
 $("btn-salir").addEventListener("click", salir);
-$("btn-volver").addEventListener("click", () => mostrar("inicio"));
+// Cada visita empieza con la página recién cargada: Chrome no siempre deja
+// volver a activar notificaciones sobre la misma conexión anterior.
+$("btn-volver").addEventListener("click", () => location.reload());

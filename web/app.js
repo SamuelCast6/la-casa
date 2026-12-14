@@ -55,6 +55,23 @@ function estado(texto) {
   $("estado-conexion").textContent = texto;
 }
 
+function avisar(texto) {
+  const aviso = $("aviso");
+  aviso.textContent = texto;
+  aviso.hidden = !texto;
+}
+
+function explicarError(err) {
+  const detalle = `(${err.name}: ${err.message})`;
+  if (/permission|denied|blocked/i.test(err.message)) {
+    return `Chrome no tiene permiso para usar el Bluetooth. Actívalo en Ajustes → Aplicaciones → Chrome → Permisos → Dispositivos cercanos, y comprueba que la ubicación está activada. ${detalle}`;
+  }
+  if (/adapter|not available|unavailable/i.test(err.message)) {
+    return `El Bluetooth del móvil parece apagado. Enciéndelo y vuelve a intentarlo. ${detalle}`;
+  }
+  return `No se pudo entrar en la casa. ${detalle}`;
+}
+
 function mostrarFuera(titulo, motivo = "") {
   $("titulo-fuera").textContent = titulo;
   $("motivo-salida").textContent = motivo;
@@ -119,6 +136,7 @@ async function entrar() {
   perfil.nombre = $("nombre").value.trim() || "Visitante";
   almacen.set("nombre", perfil.nombre);
   saliendo = false;
+  avisar("");
   mostrar("conectando");
   estado("Elige «LaCasa» en la lista");
 
@@ -154,13 +172,11 @@ async function entrar() {
     );
   } catch (err) {
     limpiar();
-    if (err.name === "NotFoundError") {
-      mostrar("inicio"); // se cerró la lista sin elegir
-      return;
-    }
     console.error(err);
     dispositivo?.gatt?.disconnect();
-    mostrarFuera("No se pudo entrar", err.message);
+    mostrar("inicio");
+    if (err.name === "NotFoundError" && /cancel/i.test(err.message)) return; // cerró la lista sin elegir
+    avisar(explicarError(err));
   }
 }
 
@@ -208,10 +224,7 @@ function limpiar() {
 
 function comprobarCompatibilidad() {
   if (navigator.bluetooth) return true;
-  const aviso = $("aviso");
-  aviso.textContent =
-    "Este navegador no tiene Web Bluetooth. Abre la página en Chrome para Android.";
-  aviso.hidden = false;
+  avisar("Este navegador no tiene Web Bluetooth. Abre la página en Chrome para Android.");
   $("btn-entrar").disabled = true;
   return false;
 }

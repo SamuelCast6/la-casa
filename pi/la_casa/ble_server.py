@@ -13,6 +13,8 @@ import sys
 import time
 from typing import Any
 
+from dbus_next.errors import DBusError
+
 from bless import (
     BlessGATTCharacteristic,
     BlessServer,
@@ -37,6 +39,7 @@ P = GATTCharacteristicProperties
 A = GATTAttributePermissions
 
 LATIDO_TIMEOUT = 6.0
+REANUNCIO_S = 3.0
 
 
 class CasaServer:
@@ -48,6 +51,7 @@ class CasaServer:
         self.server: BlessServer | None = None
         self.visitante: Visitante | None = None
         self.ultimo_latido = 0.0
+        self._ultimo_intento_anuncio = 0.0
         self._tramas = {
             self.uuid["visitante"]: FrameAssembler(),
             self.uuid["latido"]: FrameAssembler(),
@@ -83,24 +87,57 @@ class CasaServer:
             A.writeable,
         )
 
-        await self.server.start()
-        log.info("Anunciando %r como %r", self.casa["nombre"], self.casa["nombre_ble"])
+        try:
+            await self.server.start()
+        except DBusError as exc:
+            # Suele pasar si un móvil sigue conectado: un dongle BLE 4.0 no
+            # puede anunciarse mientras tiene una conexión abierta.
+            log.warning("No se pudo anunciar la casa (%s); lo reintento solo", exc)
+        else:
+            log.info("Anunciando %r como %r", self.casa["nombre"], self.casa["nombre_ble"])
 
     async def stop(self) -> None:
-        if self.server is not None:
+        if self.server is None:
+            return
+        try:
             await self.server.stop()
-            log.info("Servidor detenido")
+        except DBusError as exc:
+            log.debug("Al parar: %s", exc)
+        log.info("Servidor detenido")
+
+    async def _asegurar_anuncio(self) -> None:
+        """Vuelve a anunciar la casa si BlueZ dejó de hacerlo.
+
+        Tras una conexión, BlueZ puede retirar el anuncio y no reponerlo.
+        """
+        assert self.server is not None
+        app, adaptador = self.server.app, self.server.adapter
+        try:
+            if await app.is_advertising(adaptador):
+                return
+            await app.start_advertising(adaptador)
+            log.info("La casa vuelve a anunciarse")
+        except DBusError as exc:
+            log.debug("Aún no se puede anunciar: %s", exc)
 
     async def vigilar(self) -> None:
-        """Da al visitante por ido si deja de enviar latidos."""
+        """Detecta cuándo se va el visitante y mantiene la casa anunciada."""
         while True:
             await asyncio.sleep(1)
-            if self.visitante is None:
-                continue
-            silencio = time.monotonic() - self.ultimo_latido
-            if silencio > LATIDO_TIMEOUT:
-                log.info("Se va %s (%.0f s sin latido)", self.visitante.nombre, silencio)
-                self.visitante = None
+            ahora = time.monotonic()
+
+            if self.visitante is not None:
+                silencio = ahora - self.ultimo_latido
+                if silencio > LATIDO_TIMEOUT:
+                    log.info("Se va %s (%.0f s sin latido)", self.visitante.nombre, silencio)
+                    self.visitante = None
+
+            if (
+                self.visitante is None
+                and ahora - self._ultimo_intento_anuncio > REANUNCIO_S
+            ):
+                self._ultimo_intento_anuncio = ahora
+                await self._asegurar_anuncio()
 
     def notify(self, data: dict[str, Any]) -> None:
         """Envía un evento, troceado, a los móviles suscritos a Eventos."""

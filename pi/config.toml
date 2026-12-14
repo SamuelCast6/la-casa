@@ -1,0 +1,15 @@
+# Configuración de La Casa. Cambia aquí el nombre sin tocar el código.
+
+[casa]
+nombre = "La Casa de Samu"   # lo que verá el visitante en el móvil
+habitante = "gato"           # sprite del habitante (se usará en la fase 3)
+nombre_ble = "LaCasa"        # nombre corto en el anuncio Bluetooth
+
+# UUID propios del protocolo v1. Si cambias el formato de una
+# característica, genera uno nuevo con `uuidgen` (Android guarda caché).
+[ble]
+servicio  = "9ff9a9e5-5b08-4c56-98ee-c137dcb65d69"
+casa      = "ee4dbd94-b20c-4f39-b048-38e7e6b5a95f"
+visitante = "dacc883b-9211-4652-a20a-ce0203e09735"
+eventos   = "5b5615ce-06ce-4237-9e24-95e7b363bb8f"
+latido    = "f1716fe9-b59e-4932-beba-f522f11b7122"

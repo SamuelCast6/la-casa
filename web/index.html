@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#16142a" />
+    <meta name="description" content="Entra con tu avatar en La Casa, una Raspberry Pi que te recibe por Bluetooth." />
+    <title>La Casa</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Press+Start+2P&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main class="app">
+      <header class="marca">
+        <h1>La Casa</h1>
+        <p>Acércate con el móvil y entra con tu avatar</p>
+      </header>
+
+      <section id="pantalla-inicio" class="pantalla">
+        <div class="tarjeta">
+          <label class="campo">
+            <span class="etiqueta">Tu nombre</span>
+            <input id="nombre" maxlength="20" autocomplete="nickname" placeholder="Escribe tu nombre" />
+          </label>
+          <div class="campo">
+            <span class="etiqueta" id="etiqueta-avatar">Tu avatar</span>
+            <div id="avatares" class="avatares" role="radiogroup" aria-labelledby="etiqueta-avatar"></div>
+          </div>
+        </div>
+        <button id="btn-entrar" class="boton boton-principal">Entrar en La Casa</button>
+        <p id="aviso" class="aviso" hidden></p>
+      </section>
+
+      <section id="pantalla-conectando" class="pantalla" hidden>
+        <div class="tarjeta centrada">
+          <div class="cargando" aria-hidden="true"><i></i><i></i><i></i></div>
+          <p id="estado-conexion" aria-live="polite">Buscando la casa…</p>
+        </div>
+      </section>
+
+      <section id="pantalla-dentro" class="pantalla" hidden>
+        <div class="tarjeta tarjeta-escena">
+          <p class="nombre-casa" id="casa-nombre">La Casa</p>
+          <div class="escena">
+            <canvas id="escena" width="160" height="90" aria-label="La habitación de la casa"></canvas>
+            <div id="bocadillo" class="bocadillo" aria-live="polite" hidden></div>
+          </div>
+          <p class="conexion"><span class="punto" aria-hidden="true"></span>Dentro de la casa</p>
+        </div>
+        <button id="btn-salir" class="boton">Salir de la casa</button>
+      </section>
+
+      <section id="pantalla-fuera" class="pantalla" hidden>
+        <div class="tarjeta centrada">
+          <p class="titulo-fuera" id="titulo-fuera">Has salido de la casa</p>
+          <p class="secundario" id="motivo-salida"></p>
+        </div>
+        <button id="btn-volver" class="boton boton-principal">Volver a entrar</button>
+      </section>
+
+      <footer class="pie">
+        <a href="https://github.com/SamuelCast6/la-casa">la-casa</a> · Raspberry Pi + Web Bluetooth
+      </footer>
+    </main>
+  </body>
+</html>

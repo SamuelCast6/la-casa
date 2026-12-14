@@ -1,13 +1,16 @@
-"""Servidor BLE de La Casa (fase 1).
+"""Servidor BLE de La Casa.
 
-Publica el servicio con sus cuatro características y registra lo que llega.
-Ejecución, desde la carpeta pi/:  python -m la_casa.ble_server
+Publica el servicio con sus cuatro características, recibe a los visitantes
+y detecta cuándo se van (6 s sin latido).
+Ejecución, desde la carpeta pi/:  python -m la_casa.ble_server [--debug]
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import sys
+import time
 from typing import Any
 
 from bless import (
@@ -18,12 +21,22 @@ from bless import (
 )
 
 from .config import load_config
-from .protocol import ProtocolError, decode, encode, parse_visitante
+from .protocol import (
+    FrameAssembler,
+    ProtocolError,
+    Visitante,
+    decode,
+    encode,
+    parse_visitante,
+    split_frames,
+)
 
 log = logging.getLogger("la_casa.ble")
 
 P = GATTCharacteristicProperties
 A = GATTAttributePermissions
+
+LATIDO_TIMEOUT = 6.0
 
 
 class CasaServer:
@@ -33,6 +46,12 @@ class CasaServer:
         self.casa = config["casa"]
         self.uuid = {nombre: valor.lower() for nombre, valor in config["ble"].items()}
         self.server: BlessServer | None = None
+        self.visitante: Visitante | None = None
+        self.ultimo_latido = 0.0
+        self._tramas = {
+            self.uuid["visitante"]: FrameAssembler(),
+            self.uuid["latido"]: FrameAssembler(),
+        }
 
     async def start(self) -> None:
         self.server = BlessServer(
@@ -54,11 +73,7 @@ class CasaServer:
             servicio, self.uuid["visitante"], P.write, None, A.writeable
         )
         await self.server.add_new_characteristic(
-            servicio,
-            self.uuid["eventos"],
-            P.read | P.notify,
-            bytearray(encode({"tipo": "vacia"})),
-            A.readable,
+            servicio, self.uuid["eventos"], P.read | P.notify, bytearray(), A.readable
         )
         await self.server.add_new_characteristic(
             servicio,
@@ -76,13 +91,49 @@ class CasaServer:
             await self.server.stop()
             log.info("Servidor detenido")
 
+    async def vigilar(self) -> None:
+        """Da al visitante por ido si deja de enviar latidos."""
+        while True:
+            await asyncio.sleep(1)
+            if self.visitante is None:
+                continue
+            silencio = time.monotonic() - self.ultimo_latido
+            if silencio > LATIDO_TIMEOUT:
+                log.info("Se va %s (%.0f s sin latido)", self.visitante.nombre, silencio)
+                self.visitante = None
+
     def notify(self, data: dict[str, Any]) -> None:
-        """Envía un evento a los móviles suscritos a Eventos."""
+        """Envía un evento, troceado, a los móviles suscritos a Eventos."""
         assert self.server is not None
         eventos = self.server.get_characteristic(self.uuid["eventos"])
-        eventos.value = bytearray(encode(data))
-        self.server.update_value(self.uuid["servicio"], self.uuid["eventos"])
+        for trama in split_frames(encode(data)):
+            eventos.value = bytearray(trama)
+            self.server.update_value(self.uuid["servicio"], self.uuid["eventos"])
         log.info("Evento enviado: %s", data)
+
+    # Lógica de la casa -------------------------------------------------------
+
+    def _llega(self, visitante: Visitante) -> None:
+        self.visitante = visitante
+        self.ultimo_latido = time.monotonic()
+        log.info(
+            "Llega %s (id %s, avatar %s)", visitante.nombre, visitante.id, visitante.avatar
+        )
+        self.notify(
+            {
+                "tipo": "bienvenida",
+                "casa": self.casa["nombre"],
+                "habitante": self.casa["habitante"],
+                "texto": f"¡Hola, {visitante.nombre}!",
+            }
+        )
+
+    def _latido(self, data: dict[str, Any]) -> None:
+        if self.visitante is None:
+            log.debug("Latido sin visitante dentro: %s", data)
+            return
+        self.ultimo_latido = time.monotonic()
+        log.debug("Latido de %s: %s", self.visitante.nombre, data)
 
     # Callbacks de bless ------------------------------------------------------
 
@@ -92,44 +143,36 @@ class CasaServer:
     def _on_write(
         self, characteristic: BlessGATTCharacteristic, value: Any, **_: Any
     ) -> None:
-        characteristic.value = value
         uuid = str(characteristic.uuid).lower()
-
-        if uuid == self.uuid["visitante"]:
-            try:
-                visitante = parse_visitante(value)
-            except ProtocolError as exc:
-                log.warning("Visitante no válido (%s): %r", exc, bytes(value))
-                return
-            log.info(
-                "Llega %s (id %s, avatar %s)",
-                visitante.nombre,
-                visitante.id,
-                visitante.avatar,
-            )
-            self.notify({"tipo": "saludo", "texto": f"Hola, {visitante.nombre}"})
-
-        elif uuid == self.uuid["latido"]:
-            try:
-                log.info("Latido: %s", decode(value))
-            except ProtocolError as exc:
-                log.warning("Latido no válido (%s): %r", exc, bytes(value))
-
-        else:
+        tramas = self._tramas.get(uuid)
+        if tramas is None:
             log.warning("Escritura en característica desconocida %s", uuid)
+            return
+
+        try:
+            mensaje = tramas.feed(value)
+            if mensaje is None:
+                return  # faltan tramas
+            if uuid == self.uuid["visitante"]:
+                self._llega(parse_visitante(mensaje))
+            else:
+                self._latido(decode(mensaje))
+        except ProtocolError as exc:
+            log.warning("Mensaje no válido (%s): %r", exc, bytes(value))
 
 
 async def main() -> None:
     logging.basicConfig(
-        level=logging.INFO,
+        level=logging.DEBUG if "--debug" in sys.argv else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    logging.getLogger("dbus_next").setLevel(logging.WARNING)
     casa = CasaServer(load_config())
     await casa.start()
     log.info("Listo. Pulsa Ctrl+C para salir.")
     try:
-        await asyncio.Event().wait()
+        await casa.vigilar()
     finally:
         await casa.stop()
 
